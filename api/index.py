@@ -5,17 +5,13 @@ from deep_translator import GoogleTranslator
 import re
 
 app = Flask(__name__, template_folder='../templates')
-
-# Initialize translator
 translator = GoogleTranslator(source='zh-CN', target='en')
 
 @app.route('/', methods=['GET', 'POST'])
 def home():
-    # Show test page if opened in browser
     if request.method == 'GET':
         return render_template('table.html', data=None)
 
-    # Handle incoming data (JSON from iPhone, Form from Browser)
     if request.is_json:
         raw_text = request.json.get('text', '')
     else:
@@ -24,34 +20,52 @@ def home():
     if not raw_text:
         return "No text provided", 400
 
-    # 1. Segment text
-    seg_list = jieba.cut(raw_text, cut_all=False)
+    # --- STEP 1: LINE FILTERING ---
+    # Split text into lines (to handle screenshot formatting)
+    lines = raw_text.splitlines()
+    
+    # Only keep lines that contain at least one Chinese character
+    # This removes "Settings", "12:00 PM", "Back", etc.
+    valid_lines = [line for line in lines if re.search(r'[\u4e00-\u9fff]', line)]
+    
+    # Join them back together to process the flow
+    cleaned_text = "\n".join(valid_lines)
+
+    # --- STEP 2: SEGMENTATION ---
+    seg_list = jieba.cut(cleaned_text, cut_all=False)
     
     results = []
     
+    # Define punctuation to ignore (both Chinese and English)
+    ignore_chars = {"，", "。", "！", "？", "：", " ", "\n", "\r", ",", ".", "!", "?", ":"}
+
     for word in seg_list:
         word = word.strip()
         
-        # 2. FILTER: Check if word contains Chinese characters (Unicode range)
-        # If it's English, numbers, or symbols, this returns None and we skip it.
-        if word and re.search(r'[\u4e00-\u9fff]', word):
-            
-            # Get Pinyin
+        # If word is empty or just punctuation, skip it
+        if not word or word in ignore_chars:
+            continue
+
+        # --- STEP 3: CONTEXTUAL PROCESSING ---
+        # Check if the specific word is Chinese
+        if re.search(r'[\u4e00-\u9fff]', word):
+            # Case A: Chinese Word -> Get Pinyin & Translate
             py = pinyin.get(word)
-            
-            # Get Definition
             try:
                 definition = translator.translate(word)
             except:
                 definition = "..."
+        else:
+            # Case B: English/Number (inside a valid line) -> Keep as is
+            py = ""      # No Pinyin needed for English
+            definition = "" # No definition needed (it's already English)
 
-            results.append({
-                "hanzi": word,
-                "pinyin": py,
-                "def": definition
-            })
+        results.append({
+            "hanzi": word,
+            "pinyin": py,
+            "def": definition
+        })
 
-    # 3. Return the HTML table
     return render_template('table.html', data=results)
 
 if __name__ == '__main__':
